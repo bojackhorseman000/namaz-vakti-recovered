@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.turkhunmete.namazvakti'
+    compileSdk 35
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    defaultConfig {
+        applicationId 'com.turkhunmete.namazvakti'
+        minSdk 23
+        targetSdk 35
+        versionCode 53
+        versionName '1.0.53-stabilization'
+    }
+}
