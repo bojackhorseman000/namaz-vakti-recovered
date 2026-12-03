@@ -29,7 +29,7 @@ public final class AlarmScheduler {
         return true;
     }
     static boolean exact(Context c){AlarmManager a=(AlarmManager)c.getSystemService(Context.ALARM_SERVICE);return a!=null&&(Build.VERSION.SDK_INT<31||a.canScheduleExactAlarms());}
-    static boolean notifications(Context c){NotificationManager n=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);return n!=null&&n.areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED);}
+    static boolean notifications(Context c){NotificationManager n=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);return n!=null&&(Build.VERSION.SDK_INT<24||n.areNotificationsEnabled())&&(Build.VERSION.SDK_INT<33||c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED);}
     static boolean validKey(String k){return k!=null&&k.matches("\\d{4}-\\d{2}-\\d{2}_(sabah|ogle|ikindi|aksam|yatsi)");}
     private static int flags(){return PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE;}
     private static void arm(Context c,String action,int id,long due,String key){
@@ -162,6 +162,7 @@ public final class AlarmScheduler {
         }else b=new Notification.Builder(c).setPriority(quiet?Notification.PRIORITY_LOW:Notification.PRIORITY_HIGH).setSound(uri).setVibrate(vib?vibration(v):new long[]{0});
         return b.setSmallIcon(R.drawable.ic_stat_moon).setColor(0xffe4c861).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(PendingIntent.getActivity(c,0,new Intent(c,MainActivity.class),flags()));
     }
+    @android.annotation.SuppressLint("MissingPermission") // notifications() checks POST_NOTIFICATIONS; notify is guarded against revocation.
     private static void post(Context c,JSONObject settings,JSONObject row,int i,boolean isPre,boolean test){
         if(!notifications(c))return;
         String label=PrayerCalendar.LABELS[i],time=row.optString(PrayerCalendar.KEYS[i]),k=key(row,i);
@@ -174,12 +175,13 @@ public final class AlarmScheduler {
             Intent iDone=new Intent(c,AlarmReceiver.class).setAction(DONE).setData(Uri.parse("namaz://done/"+k)).putExtra("key",k);
             b.addAction(R.drawable.ic_stat_moon,"Kıldım",PendingIntent.getBroadcast(c,0,iDone,flags()));
         }
-        NotificationManager n=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(n!=null){int id=test?TEST:isPre?PRE:ACTIVE;n.cancel(id);n.notify(id,b.build());}
+        NotificationManager n=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(n!=null){int id=test?TEST:isPre?PRE:ACTIVE;n.cancel(id);try{n.notify(id,b.build());}catch(SecurityException e){Log.w(TAG,"Bildirim izni değişti",e);}}
     }
     static synchronized void test(Context c,String raw){
         try{JSONObject s=new JSONObject(raw);JSONObject r=new JSONObject().put("date",PrayerCalendar.date(System.currentTimeMillis())).put("ogle","12:37");post(c,s,r,2,false,true);}
         catch(Exception e){Log.e(TAG,"Test bildirimi",e);}
     }
+    @android.annotation.SuppressLint("MissingPermission") // notifications() checks POST_NOTIFICATIONS.
     private static void publishStatus(Context c,long now){
         if(!cfg.optBoolean("summary",true)||!notifications(c)){removeNotice(c,STATUS);return;}
         JSONObject row=rows.get(PrayerCalendar.date(now));String title="Takvim verisi yok",body="Kayseri için güncel takvimi yükle.";long next=0;
@@ -195,6 +197,6 @@ public final class AlarmScheduler {
         }
         Notification.Builder b=builder(c,cfg,true).setContentTitle(title).setContentText(body.split("\n")[0]).setStyle(new Notification.BigTextStyle().bigText(body)).setOngoing(true).setOnlyAlertOnce(true);
         if(next>0&&Build.VERSION.SDK_INT>=24)b.setWhen(next).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true);else b.setShowWhen(false);
-        NotificationManager n=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(n!=null)n.notify(STATUS,b.build());
+        NotificationManager n=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(n!=null)try{n.notify(STATUS,b.build());}catch(SecurityException e){Log.w(TAG,"Bildirim izni değişti",e);}
     }
 }
