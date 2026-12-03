@@ -100,7 +100,7 @@ public final class AlarmScheduler {
                 }
             }
             long previous=run(c).getLong("eventDue",0);
-            if(previous>0&&previous<=now&&now-previous<=300000L){
+            if(previous>0&&previous<=now){
                 deliver(c,previous,now);
             }
             long next=PrayerCalendar.nextMidnight(now);String today=PrayerCalendar.date(now);int before=pre();
@@ -117,18 +117,18 @@ public final class AlarmScheduler {
     private static void deliver(Context c,long due,long now){
         // Clear due before posting; repeated deliveries cannot create a duplicate.
         run(c).edit().remove("eventDue").apply();
-        if(due<=0||due>now||now-due>300000L)return;
+        if(due<=0||due>now||now-due>6*60*60000L)return;
         int before=pre();
         for(JSONObject row:rows.tailMap(PrayerCalendar.date(due),true).values()){
-            if(PrayerCalendar.at(row,0)-before*60000L>due)break;
+            if(PrayerCalendar.at(row,0)-before*60000L>now)break;
             for(int i=0;i<PrayerCalendar.KEYS.length;i++){
                 if(!PrayerCalendar.isPrayer(i)||!enabled(i))continue;
                 long at=PrayerCalendar.at(row,i);String k=key(row,i);
-                if(at==due&&now<PrayerCalendar.at(row,i+1)&&!done(c,k)&&notifications(c)){
+                if(at>=due&&at<=now&&now<PrayerCalendar.at(row,i+1)&&!done(c,k)&&notifications(c)){
                     stopRepeat(c);post(c,cfg,row,i,false,false);
                     long repeat=now+TEN;run(c).edit().putString("active",k).putLong("repeatDue",repeat).apply();
                     if(repeat<PrayerCalendar.at(row,i+1))arm(c,REPEAT,REPEAT_ID,repeat,k);
-                }else if(before>0&&at-before*60000L==due&&now<at&&!done(c,k))post(c,cfg,row,i,true,false);
+                }else if(before>0&&at-before*60000L>=due&&at-before*60000L<=now&&now<at&&!done(c,k))post(c,cfg,row,i,true,false);
             }
         }
     }

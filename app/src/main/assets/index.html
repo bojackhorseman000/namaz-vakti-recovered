@@ -404,6 +404,7 @@ function loadState(){
   }
   s.reminders = {...defaults.reminders, ...(s.reminders||{})};
   if(!['7','30','month','year','all','custom'].includes(s.statRange)) s.statRange='7';
+  for(const p of ['statStart','statEnd'])if(!CalendarV53.validDate(s[p]))s[p]='';
   return s;
 }
 function save(){ localStorage.setItem(STORE, JSON.stringify(state)); localStorage.setItem(TRACK, JSON.stringify(tracker)); }
@@ -481,26 +482,21 @@ function renderCycleProgress(rec, cycle){
 
 function isoMin(a,b){ return a < b ? a : b; }
 function isoMax(a,b){ return a > b ? a : b; }
+function trackingStart(){return [dataStart(),...Object.keys(tracker).filter(CalendarV53.validDate),todayIso()].sort()[0];}
 function rangeDatesForStats(anchorIso){
-  const cur = dateFromIso(anchorIso);
-  const today = todayIso();
-  let start, end = anchorIso > today ? today : anchorIso;
-  const range = state.statRange || '7';
-  if(range==='7'){ start = new Date(cur); start.setDate(cur.getDate()-6); }
-  else if(range==='30'){ start = new Date(cur); start.setDate(cur.getDate()-29); }
-  else if(range==='month'){ start = new Date(cur.getFullYear(), cur.getMonth(), 1); }
-  else if(range==='year'){ start = new Date(cur.getFullYear(),0,1); }
-  else if(range==='all'){ start = dateFromIso(dataStart()); end = today; }
-  else if(range==='custom'){
-    const s = state.statStart || dataStart();
-    const e = state.statEnd || end;
-    return {start: isoMax(dataStart(), isoMin(s,e)), end: isoMin(today, isoMax(s,e)), label:'Seçili aralık'};
-  }
-  else { start = new Date(cur); start.setDate(cur.getDate()-29); }
-  const startIso = isoMax(dataStart(), isoLocal(start));
-  const endIso = isoMin(today, end);
-  const labels = { '7':'Son 7 gün', '30':'Son 30 gün', 'month':'Bu ay', 'year':'Bu yıl', 'all':'Tüm kayıt' };
-  return {start:startIso, end:endIso, label:labels[range] || 'Son 30 gün'};
+ const today=todayIso(),anchor=CalendarV53.validDate(anchorIso)?isoMin(anchorIso,today):today;
+ let end=anchor,start=anchor,label='Son 7 gün';
+ switch(state.statRange){
+ case '30':start=addDaysIso(anchor,-29);label='Son 30 gün';break;
+ case 'month':start=anchor.slice(0,7)+'-01';label='Bu ay';break;
+ case 'year':start=anchor.slice(0,4)+'-01-01';label='Bu yıl';break;
+ case 'all':start=trackingStart();end=today;label='Tüm kayıt';break;
+ case 'custom':{const a=CalendarV53.validDate(state.statStart)?state.statStart:trackingStart(),b=CalendarV53.validDate(state.statEnd)?state.statEnd:anchor;start=isoMin(a,b);end=isoMin(isoMax(a,b),today);label='Seçili aralık';break;}
+ default:start=addDaysIso(anchor,-6);
+ }
+ start=isoMax(isoMax(start,trackingStart()),addDaysIso(today,-9999));
+ if(end<start)end=start;
+ return {start,end,label};
 }
 
 function getNext(rec=currentRecord()){
@@ -524,8 +520,8 @@ function getDayProgress(rec=currentRecord()){
   const nextIso = addDaysIso(rec.date,1);
   let nextRec = DATA.find(r=>r.date===nextIso) || {...rec,date:nextIso};
   const todaySabah = parseDT(rec.date, rec.sabah);
-  if(now < todaySabah && idx > 0){
-    base = DATA[idx-1];
+  if(now < todaySabah && recByDate(addDaysIso(rec.date,-1))){
+    base = recByDate(addDaysIso(rec.date,-1));
     nextRec = rec;
   }
   const start = parseDT(base.date, base.sabah);
@@ -563,7 +559,7 @@ function getSegmentProgress(rec=currentRecord()){
   const idx = recIndex(rec.date);
   const nextIso = addDaysIso(rec.date,1);
   const nextRec = DATA.find(r=>r.date===nextIso) || {...rec,date:nextIso};
-  const prevRec = idx>0 ? DATA[idx-1] : null;
+  const prevRec=recByDate(addDaysIso(rec.date,-1));
   const segments = [
     {key:'sabah', label:'Sabah vakti', date:rec.date, start:rec.sabah, end:rec.sabah_sonu, hint:'Sabah namazı çıkışına kadar olan bölüm.'},
     {key:'gap_sabah_ogle', label:'Sabah sonu → Öğle', date:rec.date, start:rec.sabah_sonu, end:rec.ogle, hint:'Günün sabah sonrası bölümündesin.'},
@@ -597,7 +593,7 @@ function renderLive(){
  $('dateTitle').textContent=fmtDate(todayIso());
  const next=getNext(rec);
  $('nextName').textContent=next.label;$('nextTime').textContent=rec?next.time:'Ayarlar > Takvim yükle';$('countdown').textContent=human(next.dt-new Date());
- const canDraw=!!rec&&!!recByDate(addDaysIso(rec.date,1));
+ const canDraw=!!rec&&!!recByDate(addDaysIso(rec.date,1))&&(Date.now()>=parseDT(rec.date,rec.sabah).getTime()||!!recByDate(addDaysIso(rec.date,-1)));
  document.querySelector('.arc-card').style.display=canDraw?'':'none';
  if(canDraw)renderArcTimeline(rec,getDayProgress(rec),getSegmentProgress(rec));
 }
@@ -627,6 +623,7 @@ function renderCalendar(){
 }
 function renderTracker(){
   const td=$('trackDate'); if(!td) return; if(!td.value) td.value=todayIso();
+  if(!CalendarV53.validDate(td.value)||td.value>todayIso())td.value=todayIso();
   const iso=td.value, day=ensureDay(iso), done=dayDoneCount(iso), percent=done/5*100;
   const dailyText = iso===todayIso() ? 'Bugün' : fmtDate(iso);
   if($('dailySummary')) $('dailySummary').textContent = `${dailyText} · ${done}/5 tamamlandı · ${pct(percent)}`;
@@ -645,7 +642,7 @@ function calcStats(iso){
   const today = todayIso();
   const anchor = iso > today ? today : iso;
   const {start, end, label} = rangeDatesForStats(anchor);
-  const days = DATA.filter(r=>r.date>=start && r.date<=end && r.date<=today);
+  const days=[];for(let date=start;date<=end&&date<=today&&days.length<10000;date=addDaysIso(date,1))days.push({date});
   const byPrayer = Object.fromEntries(FARZ.map(([k,l])=>[k,{label:l,done:0,miss:0,total:0}]))
   let done=0,total=0,fullDays=0,emptyDays=0,partialDays=0;
   for(const r of days){
@@ -657,9 +654,9 @@ function calcStats(iso){
   const rate = total ? Math.round(done/total*100) : 0;
   const avg = days.length ? (done/days.length).toFixed(1) : '0.0';
   let streak=0,longest=0,run=0;
-  const todayIdx=DATA.reduce((last,r,i)=>r.date<=today?i:last,-1);
-  for(let i=0;i<=todayIdx;i++){ if(dayDoneCount(DATA[i].date)===5){ if(i>0&&addDaysIso(DATA[i-1].date,1)!==DATA[i].date)run=0; run++; longest=Math.max(longest,run); } else run=0; }
-  for(let i=todayIdx;i>=0;i--){ if(dayDoneCount(DATA[i].date)===5&&(i===todayIdx||addDaysIso(DATA[i].date,1)===DATA[i+1].date)) streak++; else break; }
+  const streakDates=Object.keys(tracker).filter(d=>CalendarV53.validDate(d)&&d<=today).sort();
+  let prev='';for(const d of streakDates){if(dayDoneCount(d)===5){run=prev&&addDaysIso(prev,1)===d?run+1:1;longest=Math.max(longest,run);}else run=0;prev=d;}
+  for(let d=today;dayDoneCount(d)===5;d=addDaysIso(d,-1))streak++;
   const entries = FARZ.map(([k,l])=>({key:k,label:l,...byPrayer[k],percent:byPrayer[k].total?Math.round(byPrayer[k].done/byPrayer[k].total*100):0}));
   const best = entries.slice().sort((a,b)=>b.percent-a.percent || b.done-a.done)[0];
   const worst = entries.slice().sort((a,b)=>a.percent-b.percent || b.miss-a.miss)[0];
@@ -691,8 +688,8 @@ function renderDetailedStats(iso){
       ${[['7','7 gün'],['30','30 gün'],['month','Ay'],['year','Yıl'],['all','Tümü'],['custom','Aralık']].map(([v,l])=>`<button class="${state.statRange===v?'active':''}" data-range="${v}">${l}</button>`).join('')}
     </div>
     <div class="range-fields ${state.statRange==='custom'?'show':''}">
-      <input id="statStart" type="date" min="${dataStart()}" max="${s.today}" value="${state.statStart||s.start}">
-      <input id="statEnd" type="date" min="${dataStart()}" max="${s.today}" value="${state.statEnd||s.end}">
+      <input id="statStart" type="date" min="${trackingStart()}" max="${s.today}" value="${state.statStart||s.start}">
+      <input id="statEnd" type="date" min="${trackingStart()}" max="${s.today}" value="${state.statEnd||s.end}">
     </div>
     <div class="overview-meter" style="--p:${s.rate}%"><div><b>${s.rate}%</b><small>${s.label} · ${fmtDate(s.start)} – ${fmtDate(s.end)}</small></div></div>
     <div class="stats-detail-grid">
@@ -774,8 +771,8 @@ if($('vibration')) $('vibration').onchange=e=>{ state.vibration=e.target.checked
 document.querySelectorAll('input[name=sound]').forEach(r=>r.onchange=e=>{ state.sound=e.target.value; save(); });
 if($('calendarDate')) $('calendarDate').onchange=renderCalendar;
 if($('todayTrack')) $('todayTrack').onclick=()=>{ $('trackDate').value=todayIso(); renderTracker(); };
-if($('prevTrack')) $('prevTrack').onclick=()=>{ const d=dateFromIso($('trackDate').value); d.setDate(d.getDate()-1); $('trackDate').value=isoLocal(d); renderTracker(); };
-if($('nextTrackBtn')) $('nextTrackBtn').onclick=()=>{ const d=dateFromIso($('trackDate').value); d.setDate(d.getDate()+1); $('trackDate').value=isoLocal(d); renderTracker(); };
+if($('prevTrack')) $('prevTrack').onclick=()=>{$('trackDate').value=isoMax(trackingStart(),addDaysIso($('trackDate').value||todayIso(),-1));renderTracker();};
+if($('nextTrackBtn')) $('nextTrackBtn').onclick=()=>{$('trackDate').value=isoMin(todayIso(),addDaysIso($('trackDate').value||todayIso(),1));renderTracker();};
 if($('trackDate')) $('trackDate').onchange=renderTracker;
 if($('resetData')) $('resetData').onclick=()=>{ if(confirm('Çetele kayıtları silinsin mi?')){ tracker={}; save(); if(window.AndroidNotify?.importTracker)AndroidNotify.importTracker('{}',true); renderTracker(); } };
 if($('exportData')) $('exportData').onclick=exportBackup;
@@ -790,7 +787,7 @@ if($('statsModal')) $('statsModal').onclick=e=>{ if(e.target.id==='statsModal') 
 
 function setCalendarInfo(){
   const el=$('calendarInfo');
-  if(el) el.textContent = `Aktif takvim: ${fmtDate(dataStart())} – ${fmtDate(dataEnd())}`;
+  if(el) el.textContent = `Aktif takvim: ${fmtDate(dataStart())} – ${fmtDate(dataEnd())}`+(!currentRecord()?' • Bugün için veri yok.':dataEnd()<=addDaysIso(todayIso(),30)?' • Takvimin bitişi yaklaşıyor.':'');
 }
 function parseCsvLine(line, sep){
   const out=[]; let cur='', q=false;
@@ -837,8 +834,7 @@ function resetCalendarData(){
 }
 
 function initDateLimits(){
-  const min=dataStart(), max=dataEnd();
-  ['calendarDate','trackDate'].forEach(id=>{ const el=$(id); if(el){ el.min=min; el.max=max; } });
+ const c=$('calendarDate'),t=$('trackDate');if(c){c.min=dataStart();c.max=dataEnd();}if(t){t.min=trackingStart();t.max=todayIso();}
 }
 
 
@@ -1256,36 +1252,58 @@ initDateLimits(); renderAll(); scheduleReminders(); startActiveLoop(); setInterv
 
   function restoreFromBackupObjectV42(data){
     if(!data||typeof data!=='object'||Array.isArray(data)||(!data.tracker&&!data.localStorage&&!data.calendar))throw Error('Geçersiz yedek dosyası.');
-    if(data.calendar)data.calendar=CalendarV53.normalize(data.calendar);
-    if(data.tracker&&(typeof data.tracker!=='object'||Array.isArray(data.tracker)))throw Error('Geçersiz çetele.');
-
-    if(data.localStorage && typeof data.localStorage === 'object'){
-      Object.keys(data.localStorage).forEach(function(k){
-        if(/^(kayseri\.|namaz\.)/.test(k))localStorage.setItem(k,String(data.localStorage[k]??''));
-      });
+    const source=data.localStorage&&typeof data.localStorage==='object'?data.localStorage:{};
+    const parse=(key)=>source[key]===undefined?undefined:JSON.parse(source[key]);
+    const sourceCalendar=data.calendar??parse(CUSTOM_DATA);
+    const nextCalendar=sourceCalendar?CalendarV53.merge(PRAYER_DATA,CalendarV53.normalize(sourceCalendar)):DATA;
+    const sourceTracker=data.tracker??parse(TRACK);
+    const nextTracker={};
+    if(sourceTracker!==undefined){
+      if(!sourceTracker||typeof sourceTracker!=='object'||Array.isArray(sourceTracker))throw Error('Geçersiz çetele.');
+      for(const [date,day] of Object.entries(sourceTracker)){
+        if(!CalendarV53.validDate(date)||!day||typeof day!=='object'||Array.isArray(day))throw Error('Geçersiz çetele tarihi: '+date);
+        const clean={};
+        for(const [p] of FARZ)if(Object.hasOwn(day,p)){if(typeof day[p]!=='boolean')throw Error('Geçersiz çetele değeri');clean[p]=day[p];}
+        nextTracker[date]=clean;
+      }
     }
-
+    const rawState=data.state??parse(STORE);
+    const nextState={...state};
+    if(rawState!==undefined){
+      if(!rawState||typeof rawState!=='object'||Array.isArray(rawState))throw Error('Geçersiz ayarlar.');
+      if(typeof rawState.activeNotify==='boolean')nextState.activeNotify=rawState.activeNotify;
+      if(['7','30','month','year','all','custom'].includes(rawState.statRange))nextState.statRange=rawState.statRange;
+      for(const p of ['statStart','statEnd'])if(rawState[p]===''||CalendarV53.validDate(rawState[p]))nextState[p]=rawState[p];
+    }
+    const staged=new Map([[STORE,JSON.stringify(nextState)]]);
+    if(sourceCalendar)staged.set(CUSTOM_DATA,JSON.stringify(nextCalendar));
+    if(sourceTracker!==undefined)staged.set(TRACK,JSON.stringify(nextTracker));
+    for(const key of ['namaz.metinler.blocks','namaz.metinler.v31.blocks']){
+      const a=parse(key);
+      if(a===undefined)continue;
+      if(!Array.isArray(a)||a.some(x=>!x||typeof x!=='object'||typeof x.id!=='string'))throw Error('Geçersiz metin arşivi.');
+      staged.set(key,JSON.stringify(a.map(x=>({id:x.id,title:String(x.title??''),body:String(x.body??''),type:String(x.type??'not'),ref:String(x.ref??''),star:!!x.star}))));
+    }
+    const alarm=parse('namaz.v29.alarm.settings');
+    if(alarm!==undefined){
+      if(!alarm||typeof alarm!=='object'||Array.isArray(alarm))throw Error('Geçersiz alarm ayarları.');
+      const enabled={};for(const [p] of FARZ)enabled[p]=alarm.enabled?.[p]!==false;
+      const mode=['silent','vibrate','sound'].includes(alarm.mode)?alarm.mode:'vibrate';
+      const style=['simple','detailed','manevi'].includes(alarm.style)?alarm.style:'detailed';
+      const sound=['bip','default','none'].includes(alarm.sound)?alarm.sound:'bip';
+      const vibration=['off','short','long','double'].includes(alarm.vibration)?alarm.vibration:'double';
+      staged.set('namaz.v29.alarm.settings',JSON.stringify({enabled,mode,style,sound,vibration,preMinutes:Math.max(0,Math.min(180,Math.round(Number(alarm.preMinutes??10)||0)))}));
+    }
+    const old=new Map([...staged.keys()].map(k=>[k,localStorage.getItem(k)]));
     try{
-      if(data.calendar && Array.isArray(data.calendar)){
-        if(typeof DATA !== 'undefined') DATA=CalendarV53.merge(PRAYER_DATA,CalendarV53.normalize(data.calendar));
-        if(typeof CUSTOM_DATA !== 'undefined') localStorage.setItem(CUSTOM_DATA, JSON.stringify(DATA));
+      for(const [k,v] of staged)localStorage.setItem(k,v);
+      if(sourceTracker!==undefined&&window.AndroidNotify?.importTracker){
+        const result=AndroidNotify.importTracker(JSON.stringify(nextTracker),true);if(result!=='ok')throw Error(result);
       }
-
-      if(data.tracker && typeof data.tracker === 'object' && typeof tracker !== 'undefined'){
-        tracker = data.tracker;
-      }
-
-      if(data.state && typeof data.state === 'object' && typeof state !== 'undefined'){
-        if(typeof defaults !== 'undefined') state = Object.assign({}, defaults, data.state);
-        else state = data.state;
-        if(state) state.activeNotify = false;
-      }
-
-      if(typeof save === 'function') save();
-    }catch(e){}
-
+    }catch(e){for(const [k,v] of old){if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v);}throw e;}
+    DATA=nextCalendar;state=nextState;if(sourceTracker!==undefined)tracker=nextTracker;
     msg('Yedek içe aktarıldı. Uygulama yenileniyor...');
-    setTimeout(function(){ location.reload(); }, 700);
+    setTimeout(()=>location.reload(),700);
   }
 
   function normalizeCalendarRowsV42(rows){return CalendarV53.normalize(rows);}
