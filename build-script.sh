@@ -98,3 +98,6 @@ PYV52
 
 chmod +x build-script-v52-confirming-notifications.generated.sh
 ./build-script-v52-confirming-notifications.generated.sh
+
+# Keep the v52 generator intact; add the companion only after it succeeds.
+python3 "$(dirname "$0")/wear-integration/install.py"

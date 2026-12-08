@@ -1,0 +1,65 @@
+name: Namaz Vakti - Telefon ve Wear APK
+
+on:
+  push:
+    branches:
+      - feature/wear-os-sync
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+          log-accepted-android-sdk-licenses: false
+      - name: Android SDK 35
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+      - name: Generate Android projects
+        run: |
+          HTML_FILE="$PWD/namaz_v43_recovered.html" bash build-script.sh
+          printf '\nandroid.useAndroidX=true\n' >> gradle.properties
+      - name: Prepare common debug signing key
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      - name: Build both APKs
+        run: gradle --no-daemon :app:assembleDebug :wear:assembleDebug
+      - name: Check same signing certificate and collect APKs
+        run: |
+          set -euo pipefail
+          phone=app/build/outputs/apk/debug/app-debug.apk
+          watch=wear/build/outputs/apk/debug/wear-debug.apk
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          p=$("$signer" verify --print-certs "$phone" | grep 'Signer #1 certificate SHA-256 digest:')
+          w=$("$signer" verify --print-certs "$watch" | grep 'Signer #1 certificate SHA-256 digest:')
+          test "$p" = "$w"
+          mkdir -p dist
+          cp "$phone" dist/Namaz-Vakti-Telefon.apk
+          cp "$watch" dist/Namaz-Vakti-WearOS.apk
+          printf '%s\n' "$p" > dist/imza.txt
+      - name: Upload both APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Namaz-Vakti-Telefon-ve-WearOS
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
